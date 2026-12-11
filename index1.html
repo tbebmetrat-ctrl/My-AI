@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="am">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#000000">
+<title>የእኔ ረዳት</title>
+<style>
+  body{margin:0;background:#000;color:#eee;font-family:sans-serif;height:100vh;display:flex;flex-direction:column}
+  #orb{font-size:70px;text-align:center;color:#7a5cff;padding:14px 0 4px}
+  #bar{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:6px;font-size:14px}
+  #chat{flex:1;overflow:auto;padding:10px}
+  .me{color:#9fd;margin-bottom:8px}.ai{color:#fff;margin-bottom:14px;white-space:pre-wrap}
+  #row{display:flex;gap:6px;padding:8px}
+  input,button,select{background:#111;color:#eee;border:1px solid #333;border-radius:8px;padding:10px;font-size:16px}
+  #q{flex:1}
+  #lock{position:fixed;inset:0;background:#000;display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px}
+  #panel{display:none;padding:10px;border-top:1px solid #222;overflow:auto;max-height:55vh}
+</style>
+</head>
+<body>
+<div id="lock"><div style="font-size:60px">🔒</div>
+  <input id="pin" type="password" placeholder="የይለፍ ቃል"><button onclick="unlock()">ክፈት</button></div>
+
+<div id="orb">●</div>
+<div id="bar">
+  <label><input type="checkbox" id="showText" checked onchange="toggleText()"> ጽሑፍ አሳይ</label>
+  <label><input type="checkbox" id="voiceOn"> ድምጽ</label>
+  <button onclick="togglePanel()">⚙️ ቅንብር</button>
+</div>
+
+<div id="panel">
+  <div>Gemini API ቁልፍ: <input id="key" type="password" style="width:55%"> <button onclick="saveKey()">አስቀምጥ</button></div><br>
+  <div>ሞዴል: <input id="model" style="width:55%"> <button onclick="saveModel()">አስቀምጥ</button></div>
+  <div style="font-size:12px;color:#888">ስህተት "model not found" ካለ በaistudio.google.com ላይ ያለውን የሞዴል ስም እዚህ ጻፍ።</div><br>
+  <div>የይለፍ ቃል (ባዶ ከሆነ መቆለፊያ የለም): <input id="newpin" type="password"> <button onclick="savePin()">አስቀምጥ</button></div><br>
+  <button onclick="backup()">ዳታ ምትኬ አውርድ</button>
+  <input type="file" id="restore" accept=".json" onchange="restore(event)">
+  <br><br><div>የእኔ ህጎች (በየመስመሩ አንድ):</div>
+  <textarea id="rules" rows="5" style="width:95%;background:#111;color:#eee" onchange="saveRules()"></textarea>
+</div>
+
+<div id="chat"></div>
+<div id="row"><input id="q" placeholder="እዚህ ጻፍ..." onkeydown="if(event.key==='Enter')send()">
+<button onclick="mic()">🎤</button><button onclick="send()">ላክ</button></div>
+
+<script>
+const DEFAULT_MODEL="gemini-2.5-flash";
+const $=id=>document.getElementById(id);
+const get=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const set=(k,v)=>localStorage.setItem(k,JSON.stringify(v));
+
+let memory=get("memory",{facts:{}}), rules=get("rules",[]), history=get("history",[]);
+$("rules").value=rules.join("\n");
+$("model").value=get("model",DEFAULT_MODEL);
+history.forEach(m=>log(m.role==="user"?"me":"ai",m.content));
+
+// ----- መቆለፊያ -----
+if(get("pin","")){ $("lock").style.display="flex"; }
+function unlock(){ if($("pin").value===get("pin","")) $("lock").style.display="none"; else alert("ስህተት"); }
+function savePin(){ set("pin",$("newpin").value); alert("ተቀምጧል"); }
+
+// ----- ቅንብር -----
+function togglePanel(){ const p=$("panel"); p.style.display=p.style.display==="block"?"none":"block"; }
+function toggleText(){ $("chat").style.display=$("showText").checked?"block":"none"; }
+function saveKey(){ set("apikey",$("key").value.trim()); $("key").value=""; alert("ቁልፍ ተቀምጧል"); }
+function saveModel(){ set("model",$("model").value.trim()||DEFAULT_MODEL); alert("ሞዴል ተቀምጧል"); }
+function saveRules(){ rules=$("rules").value.split("\n").filter(x=>x.trim()); set("rules",rules); }
+
+// ----- ምትኬ -----
+function backup(){
+  const data=JSON.stringify({memory,rules,history},null,2);
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([data],{type:"application/json"}));
+  a.download="my-ai-backup.json"; a.click();
+}
+function restore(e){
+  const r=new FileReader();
+  r.onload=()=>{const d=JSON.parse(r.result);memory=d.memory;rules=d.rules;history=d.history;
+    set("memory",memory);set("rules",rules);set("history",history);location.reload();};
+  r.readAsText(e.target.files[0]);
+}
+
+// ----- ውይይት -----
+function log(c,t){const d=document.createElement("div");d.className=c;d.textContent=(c==="me"?"አንተ: ":"ረዳት: ")+t;$("chat").appendChild(d);$("chat").scrollTop=1e9;}
+
+async function send(){
+  const text=$("q").value.trim(); if(!text) return; $("q").value="";
+  const key=get("apikey",""); if(!key){alert("መጀመሪያ በቅንብር ውስጥ Gemini API ቁልፍ አስገባ");return;}
+  if(!navigator.onLine){log("ai","ኢንተርኔት የለም። ዳታህ ተቀምጧል፤ ኢንተርኔት ሲኖር ጠይቀኝ።");return;}
+  history.push({role:"user",content:text}); log("me",text); $("orb").style.color="#f1c40f";
+  const system=`አንተ የእኔ የግል ረዳት ነህ። ሁልጊዜ በአማርኛ መልስ ስጠኝ። ቋንቋ ስታስተምረኝ በአማርኛ አብራራ።
+የማውቃቸው ነገሮች: ${JSON.stringify(memory.facts)}
+የእኔ ህጎች: ${JSON.stringify(rules)}
+አዲስ ነገር ስለ እኔ ከተማርክ በመጨረሻ [SAVE: ቁልፍ = እሴት] ጻፍ። ለማዘመን ተመሳሳይ ቁልፍ ተጠቀም፤ ለመሰረዝ [SAVE: ቁልፍ = ] ጻፍ።`;
+  const contents=history.slice(-30).map(m=>({role:m.role==="user"?"user":"model",parts:[{text:m.content}]}));
+  const model=get("model",DEFAULT_MODEL);
+  try{
+    const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,{
+      method:"POST",
+      headers:{"content-type":"application/json","x-goog-api-key":key},
+      body:JSON.stringify({system_instruction:{parts:[{text:system}]},contents})});
+    const j=await r.json(); if(j.error) throw new Error(j.error.message);
+    let ans=(j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||"").join("");
+    if(!ans) throw new Error("ባዶ መልስ መጣ። ሌላ ጊዜ ሞክር።");
+    for(const m of ans.matchAll(/\[SAVE:\s*(.+?)\s*=\s*(.*?)\]/g)){
+      if(m[2].trim()) memory.facts[m[1]]=m[2].trim(); else delete memory.facts[m[1]];
+    }
+    set("memory",memory);
+    ans=ans.replace(/\[SAVE:.*?\]/g,"").trim();
+    history.push({role:"assistant",content:ans}); set("history",history.slice(-100));
+    log("ai",ans); $("orb").style.color="#7a5cff";
+    if($("voiceOn").checked){const u=new SpeechSynthesisUtterance(ans);u.lang="am-ET";speechSynthesis.speak(u);}
+  }catch(e){
+    history.pop();
+    log("ai","ስህተት: "+e.message);$("orb").style.color="#e74c3c";
+  }
+}
+
+// ----- ማይክ -----
+function mic(){
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR){alert("ይህ ብሮውዘር ድምጽ ማወቅ አይደግፍም። Chrome ተጠቀም።");return;}
+  const r=new SR(); r.lang="am-ET"; $("orb").style.color="#2ecc71";
+  r.onresult=e=>{$("q").value=e.results[0][0].transcript;send();};
+  r.onerror=()=>{$("orb").style.color="#e74c3c";}; r.start();
+}
+
+if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+</script>
+</body>
+</html>
